@@ -5,6 +5,7 @@ import cv2
 from app.anpr.cv_detector import TextBandPlateDetector
 from app.anpr.ocr_engine import TesseractOCREngine
 from app.anpr.reader import ANPRSignal, BaseANPRReader
+from app.anpr.vehicle_classifier import VehicleClassifier
 
 
 class ANPRPipeline(BaseANPRReader):
@@ -16,9 +17,10 @@ class ANPRPipeline(BaseANPRReader):
     plaza camera feed but not a research-grade detector.
     """
 
-    def __init__(self, detector=None, ocr_engine=None):
+    def __init__(self, detector=None, ocr_engine=None, vehicle_classifier: VehicleClassifier | None = None):
         self.detector = detector or TextBandPlateDetector()
         self.ocr_engine = ocr_engine or TesseractOCREngine()
+        self.vehicle_classifier = vehicle_classifier
 
     def preprocess(self, frame):
         """Grayscale, denoise, edge-detect. Returns both the original
@@ -43,7 +45,10 @@ class ANPRPipeline(BaseANPRReader):
     def read(self, frame) -> ANPRSignal:
         pre = self.preprocess(frame)
         crop = self.detect_plate_region(pre)
-        return self.run_ocr(crop)
+        signal = self.run_ocr(crop)
+        if self.vehicle_classifier is not None:
+            signal.vehicle_class, signal.vehicle_class_confidence = self.vehicle_classifier.classify(frame)
+        return signal
 
     def health_check(self) -> dict:
         ocr_ok = self.ocr_engine.health_check()

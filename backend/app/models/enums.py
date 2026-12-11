@@ -8,6 +8,7 @@ class VehicleClass(str, enum.Enum):
     CAR_JEEP_VAN = "car_jeep_van"
     LCV = "lcv"
     BUS_TRUCK = "bus_truck"
+    THREE_AXLE = "three_axle"
     HCV_MAV = "hcv_mav"
     OVERSIZED = "oversized"
     EXEMPT_OTHER = "exempt_other"
