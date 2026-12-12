@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.models.enums import VehicleClass
+
 
 @dataclass
 class ANPRSignal:
@@ -9,6 +11,8 @@ class ANPRSignal:
 
     plate_number: str | None
     confidence: float  # 0.0-1.0
+    vehicle_class: VehicleClass | None = None
+    vehicle_class_confidence: float | None = None
 
 
 class BaseANPRReader:
