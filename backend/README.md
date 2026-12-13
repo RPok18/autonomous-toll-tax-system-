@@ -25,3 +25,8 @@ Use `--archive <path>` if the ZIP is stored elsewhere. The import is keyed by
 source name and external plaza ID, so rerunning it updates the same reference
 records. Review `quality_issues` and the preserved `source_record` before
 mapping any record into operational plaza or tariff tables.
+
+The initial migration creates the PostgreSQL enum types required by the
+application. It is therefore valid to run `alembic upgrade head` directly on a
+new database; `db/init_enums.sql` is optional for databases that predate the
+migration repair.
