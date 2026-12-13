@@ -7,11 +7,6 @@ for authentication, vehicles, toll charges, transactions, exceptions, and
 operational devices. It is for lane-controller, dashboard, test, and
 documentation developers.
 
-**Status:** Implemented  
-**Owner:** Project student  
-**Last verified revision:** 2026-12-14  
-**Environment:** FastAPI, PostgreSQL 16, Python 3.14-compatible virtual environment
-
 ## Context and prerequisites
 
 The API is mounted in `backend/app/api/__init__.py`. Authentication uses a
