@@ -39,7 +39,7 @@ def main():
         trip_open = Trip(
             vehicle_id=vehicle_car.vehicle_id,
             entry_plaza_id=plaza_a.plaza_id,
-            entry_time=datetime(2026, 10, 15, 14, 0, tzinfo=timezone.utc),
+            entry_time=datetime.now(timezone.utc).replace(hour=14, minute=0, second=0, microsecond=0),
         )
         db.add(trip_open)
         db.flush()
@@ -52,7 +52,7 @@ def main():
         vehicle_truck = db.query(Vehicle).filter_by(plate_number="DL1LT5678").first()
         segment = db.query(Segment).filter_by(name="Plaza E to Plaza F").first()
 
-        entry_time = datetime(2026, 10, 15, 23, 30, tzinfo=timezone.utc)  # within night window
+        entry_time = datetime.now(timezone.utc).replace(hour=23, minute=30, second=0, microsecond=0)  # within night window
         trip_closed = Trip(
             vehicle_id=vehicle_truck.vehicle_id,
             segment_id=segment.segment_id,
