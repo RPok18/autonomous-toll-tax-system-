@@ -18,8 +18,63 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _create_enum_type(name: str, values: str) -> None:
+    op.execute(
+        f"""
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_type
+                WHERE typname = '{name}'
+            ) THEN
+                CREATE TYPE {name} AS ENUM ({values});
+            END IF;
+        END
+        $$;
+        """
+    )
+
+
 def upgrade() -> None:
     """Upgrade schema."""
+    _create_enum_type(
+        "vehicle_class",
+        "'two_wheeler', 'car_jeep_van', 'lcv', 'bus_truck', "
+        "'hcv_mav', 'oversized', 'exempt_other', 'unknown'",
+    )
+    _create_enum_type("tolling_type", "'open', 'closed'")
+    _create_enum_type(
+        "identification_method",
+        "'anpr_only', 'rfid_only', 'hybrid_agreed', "
+        "'hybrid_rfid_primary', 'hybrid_anpr_primary', 'manual', 'unresolved'",
+    )
+    _create_enum_type(
+        "payment_status",
+        "'paid', 'pending', 'failed', 'waived', 'disputed'",
+    )
+    _create_enum_type(
+        "trip_status",
+        "'in_progress', 'completed', 'abandoned'",
+    )
+    _create_enum_type(
+        "exception_type",
+        "'low_confidence_plate', 'tag_mismatch', 'no_identification', "
+        "'tag_not_found', 'policy_violation', 'device_fault'",
+    )
+    _create_enum_type(
+        "device_type",
+        "'camera_front', 'camera_rear', 'rfid_reader', 'barrier'",
+    )
+    _create_enum_type(
+        "device_status",
+        "'online', 'degraded', 'offline'",
+    )
+    _create_enum_type(
+        "user_role",
+        "'admin', 'operator', 'auditor', 'viewer'",
+    )
+
     op.create_table('audit_logs',
     sa.Column('audit_log_id', sa.UUID(), nullable=False),
     sa.Column('actor', sa.String(length=80), nullable=True),
@@ -38,7 +93,7 @@ def upgrade() -> None:
     sa.Column('name', sa.String(length=150), nullable=False),
     sa.Column('states', postgresql.ARRAY(sa.String(length=2)), nullable=False),
     sa.Column('total_length_km', sa.Numeric(precision=8, scale=2), nullable=True),
-    sa.Column('tolling_type', sa.Enum('open', 'closed', name='tolling_type', create_type=False), nullable=False),
+    sa.Column('tolling_type', postgresql.ENUM('open', 'closed', name='tolling_type', create_type=False), nullable=False),
     sa.Column('operator_name', sa.String(length=150), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=True),
@@ -49,7 +104,7 @@ def upgrade() -> None:
     sa.Column('user_id', sa.UUID(), nullable=False),
     sa.Column('username', sa.String(length=80), nullable=False),
     sa.Column('hashed_password', sa.String(length=200), nullable=False),
-    sa.Column('role', sa.Enum('admin', 'operator', 'auditor', 'viewer', name='user_role', create_type=False), nullable=False),
+    sa.Column('role', postgresql.ENUM('admin', 'operator', 'auditor', 'viewer', name='user_role', create_type=False), nullable=False),
     sa.Column('is_active', sa.Boolean(), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=True),
     sa.PrimaryKeyConstraint('user_id'),
@@ -59,7 +114,7 @@ def upgrade() -> None:
     sa.Column('vehicle_id', sa.UUID(), nullable=False),
     sa.Column('plate_number', sa.String(length=15), nullable=True),
     sa.Column('registration_state', sa.String(length=2), nullable=True),
-    sa.Column('vehicle_class', sa.Enum('two_wheeler', 'car_jeep_van', 'lcv', 'bus_truck', 'hcv_mav', 'oversized', 'exempt_other', 'unknown', name='vehicle_class', create_type=False), nullable=False),
+    sa.Column('vehicle_class', postgresql.ENUM('two_wheeler', 'car_jeep_van', 'lcv', 'bus_truck', 'hcv_mav', 'oversized', 'exempt_other', 'unknown', name='vehicle_class', create_type=False), nullable=False),
     sa.Column('fastag_id', sa.String(length=32), nullable=True),
     sa.Column('fastag_issuer_bank', sa.String(length=64), nullable=True),
     sa.Column('is_commercial', sa.Boolean(), nullable=False),
@@ -95,10 +150,10 @@ def upgrade() -> None:
     op.create_table('devices',
     sa.Column('device_id', sa.UUID(), nullable=False),
     sa.Column('name', sa.String(length=150), nullable=True),
-    sa.Column('device_type', sa.Enum('camera_front', 'camera_rear', 'rfid_reader', 'barrier', name='device_type', create_type=False), nullable=False),
+    sa.Column('device_type', postgresql.ENUM('camera_front', 'camera_rear', 'rfid_reader', 'barrier', name='device_type', create_type=False), nullable=False),
     sa.Column('plaza_id', sa.UUID(), nullable=True),
     sa.Column('lane_id', sa.String(length=20), nullable=True),
-    sa.Column('status', sa.Enum('online', 'degraded', 'offline', name='device_status', create_type=False), nullable=False),
+    sa.Column('status', postgresql.ENUM('online', 'degraded', 'offline', name='device_status', create_type=False), nullable=False),
     sa.Column('error_count_24h', sa.Integer(), nullable=True),
     sa.Column('avg_latency_ms', sa.Numeric(precision=8, scale=2), nullable=True),
     sa.Column('last_heartbeat_at', sa.DateTime(timezone=True), nullable=True),
@@ -125,7 +180,7 @@ def upgrade() -> None:
     sa.Column('tariff_id', sa.UUID(), nullable=False),
     sa.Column('plaza_id', sa.UUID(), nullable=True),
     sa.Column('segment_id', sa.UUID(), nullable=True),
-    sa.Column('vehicle_class', sa.Enum('two_wheeler', 'car_jeep_van', 'lcv', 'bus_truck', 'hcv_mav', 'oversized', 'exempt_other', 'unknown', name='vehicle_class', create_type=False), nullable=False),
+    sa.Column('vehicle_class', postgresql.ENUM('two_wheeler', 'car_jeep_van', 'lcv', 'bus_truck', 'hcv_mav', 'oversized', 'exempt_other', 'unknown', name='vehicle_class', create_type=False), nullable=False),
     sa.Column('base_fare', sa.Numeric(precision=10, scale=2), nullable=False),
     sa.Column('rate_per_km', sa.Numeric(precision=10, scale=2), nullable=True),
     sa.Column('return_trip_discount_percent', sa.Numeric(precision=5, scale=2), nullable=False),
@@ -153,7 +208,7 @@ def upgrade() -> None:
     sa.Column('exit_plaza_id', sa.UUID(), nullable=True),
     sa.Column('exit_time', sa.DateTime(timezone=True), nullable=True),
     sa.Column('distance_travelled_km', sa.Numeric(precision=8, scale=2), nullable=True),
-    sa.Column('status', sa.Enum('in_progress', 'completed', 'abandoned', name='trip_status', create_type=False), nullable=False),
+    sa.Column('status', postgresql.ENUM('in_progress', 'completed', 'abandoned', name='trip_status', create_type=False), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=True),
     sa.CheckConstraint('exit_time IS NULL OR exit_time >= entry_time', name='ck_trips_exit_after_entry'),
     sa.ForeignKeyConstraint(['entry_plaza_id'], ['plazas.plaza_id'], ),
@@ -173,14 +228,14 @@ def upgrade() -> None:
     sa.Column('plate_confidence', sa.Numeric(precision=4, scale=3), nullable=True),
     sa.Column('tag_id', sa.String(length=32), nullable=True),
     sa.Column('tag_confidence', sa.Numeric(precision=4, scale=3), nullable=True),
-    sa.Column('identification_method', sa.Enum('anpr_only', 'rfid_only', 'hybrid_agreed', 'hybrid_rfid_primary', 'hybrid_anpr_primary', 'manual', 'unresolved', name='identification_method', create_type=False), nullable=False),
-    sa.Column('vehicle_class', sa.Enum('two_wheeler', 'car_jeep_van', 'lcv', 'bus_truck', 'hcv_mav', 'oversized', 'exempt_other', 'unknown', name='vehicle_class', create_type=False), nullable=True),
+    sa.Column('identification_method', postgresql.ENUM('anpr_only', 'rfid_only', 'hybrid_agreed', 'hybrid_rfid_primary', 'hybrid_anpr_primary', 'manual', 'unresolved', name='identification_method', create_type=False), nullable=False),
+    sa.Column('vehicle_class', postgresql.ENUM('two_wheeler', 'car_jeep_van', 'lcv', 'bus_truck', 'hcv_mav', 'oversized', 'exempt_other', 'unknown', name='vehicle_class', create_type=False), nullable=True),
     sa.Column('base_amount', sa.Numeric(precision=10, scale=2), nullable=True),
     sa.Column('discount_amount', sa.Numeric(precision=10, scale=2), nullable=False),
     sa.Column('surcharge_amount', sa.Numeric(precision=10, scale=2), nullable=False),
     sa.Column('amount_charged', sa.Numeric(precision=10, scale=2), nullable=False),
     sa.Column('currency', sa.String(length=3), nullable=False),
-    sa.Column('payment_status', sa.Enum('paid', 'pending', 'failed', 'waived', 'disputed', name='payment_status', create_type=False), nullable=False),
+    sa.Column('payment_status', postgresql.ENUM('paid', 'pending', 'failed', 'waived', 'disputed', name='payment_status', create_type=False), nullable=False),
     sa.Column('applied_rules', sa.JSON(), nullable=True),
     sa.Column('is_exception', sa.Boolean(), nullable=False),
     sa.Column('latency_ms', sa.Numeric(precision=8, scale=2), nullable=True),
@@ -197,7 +252,7 @@ def upgrade() -> None:
     sa.Column('transaction_id', sa.UUID(), nullable=True),
     sa.Column('plaza_id', sa.UUID(), nullable=True),
     sa.Column('lane_id', sa.String(length=20), nullable=True),
-    sa.Column('exception_type', sa.Enum('low_confidence_plate', 'tag_mismatch', 'no_identification', 'tag_not_found', 'policy_violation', 'device_fault', name='exception_type', create_type=False), nullable=False),
+    sa.Column('exception_type', postgresql.ENUM('low_confidence_plate', 'tag_mismatch', 'no_identification', 'tag_not_found', 'policy_violation', 'device_fault', name='exception_type', create_type=False), nullable=False),
     sa.Column('details', sa.Text(), nullable=True),
     sa.Column('resolved', sa.Boolean(), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=True),

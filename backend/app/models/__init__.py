@@ -1,5 +1,6 @@
 from app.models.highway import Highway  # noqa: F401
 from app.models.plaza import Plaza  # noqa: F401
+from app.models.plaza_reference import PlazaReference  # noqa: F401
 from app.models.segment import Segment  # noqa: F401
 from app.models.tariff import Tariff  # noqa: F401
 from app.models.vehicle import Vehicle  # noqa: F401

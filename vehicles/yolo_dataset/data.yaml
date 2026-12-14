@@ -1,0 +1,9 @@
+path: .
+train: images/train
+val: images/val
+names:
+  0: car_jeep_van
+  1: lcv
+  2: bus_truck
+  3: three_axle
+  4: hcv_mav
