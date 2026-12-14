@@ -8,6 +8,9 @@ from typing import Sequence
 import yaml
 from ultralytics import YOLO
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PLATES_DIR = REPO_ROOT / "plates"
+
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA = REPOSITORY_ROOT / "plates" / "yolo_dataset" / "data.yaml"
