@@ -7,8 +7,8 @@ import numpy as np
 import pytesseract
 from app.anpr.text_bands import find_text_bands
 
-# Indian vehicle registration plate pattern, e.g. MH12AB1234 or DL1LT5678
-PLATE_PATTERN = re.compile(r"^[A-Z]{2}[0-9]{1,2}[A-Z]{1,3}[0-9]{4}$")
+# State/UT code, two-digit RTO code, optional series, and 1-4 digit number.
+PLATE_PATTERN = re.compile(r"^[A-Z]{2}[0-9]{2}[A-Z]{0,3}[0-9]{1,4}$")
 
 
 class TesseractOCREngine:
