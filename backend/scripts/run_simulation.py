@@ -97,6 +97,12 @@ def main(argv: list[str] | None = None) -> int:
             summaries.append(summarise(records, sc.scenario_id, seed))
             if per_pass:
                 write_pass_csv(out_dir / f"passes_{sc.scenario_id}_seed{seed}.csv", records)
+                for record in records:
+                    route = "exception" if record.fusion_exception else "charge"
+                    print(
+                        f"vehicle={record.true_plate} route={route} "
+                        f"method={record.method} charge_status={record.charge_status}"
+                    )
             if args.persist_to_db:
                 from app.database import SessionLocal
                 from app.simulation.persistence import persist_simulation_passes

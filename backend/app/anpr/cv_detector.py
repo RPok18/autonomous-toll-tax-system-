@@ -17,8 +17,12 @@ class TextBandPlateDetector:
         self.band_kwargs = band_kwargs
 
     def detect(self, pre: dict):
+        if not isinstance(pre, dict) or "original" not in pre or "edged" not in pre:
+            return None
         original = pre["original"]
         edged = pre["edged"]
+        if edged is None or not hasattr(edged, "shape") or edged.size == 0:
+            return None
         h, w = edged.shape
 
         bands = find_text_bands(edged, **self.band_kwargs)

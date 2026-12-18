@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import random
 
-from app.anpr.reader import ANPRSignal, BaseANPRReader
+from app.anpr.reader import ANPRSignal, BaseANPRReader, normalize_plate_number
 
 # Characters Indian plates actually use, grouped by how OCR tends to
 # confuse them — used to make synthetic misreads look realistic rather
@@ -27,6 +27,14 @@ class ANPRSimulator(BaseANPRReader):
         mean_confidence_misread: float = 0.55,
         seed: int | None = None,
     ):
+        for name, value in (
+            ("detect_rate", detect_rate),
+            ("misread_rate", misread_rate),
+            ("mean_confidence_good", mean_confidence_good),
+            ("mean_confidence_misread", mean_confidence_misread),
+        ):
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"{name} must be between 0 and 1")
         self.detect_rate = detect_rate
         self.misread_rate = misread_rate
         self.mean_confidence_good = mean_confidence_good
@@ -35,6 +43,7 @@ class ANPRSimulator(BaseANPRReader):
 
     def simulate_read(self, true_plate: str | None) -> ANPRSignal:
         """Ground-truth-aware entry point for the simulation harness."""
+        true_plate = normalize_plate_number(true_plate)
         if true_plate is None:
             return ANPRSignal(plate_number=None, confidence=0.0)
 

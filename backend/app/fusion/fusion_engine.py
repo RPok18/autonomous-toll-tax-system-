@@ -6,6 +6,7 @@ from app.config import get_settings
 from app.models.enums import IdentificationMethod
 from app.rfid.simulator import RFIDReadResult
 from app.anpr.reader import ANPRSignal
+from app.anpr.reader import normalize_plate_number
 
 
 @dataclass
@@ -99,6 +100,20 @@ class FusionEngine:
         # Case 2: only RFID usable
         if rfid_ok and not anpr_ok:
             notes.append("rfid_only")
+            if (
+                anpr_enabled
+                and anpr.plate_number is not None
+                and anpr.confidence < self.settings.anpr_min_confidence
+            ):
+                notes.append("low_confidence_anpr")
+                return FusionResult(
+                    identification_method=IdentificationMethod.RFID_ONLY,
+                    plate_number=registered_plate_for_tag,
+                    tag_id=rfid.tag_id,
+                    confidence=rfid.confidence,
+                    is_exception=True,
+                    notes=notes,
+                )
             return FusionResult(
                 identification_method=IdentificationMethod.RFID_ONLY,
                 plate_number=registered_plate_for_tag,
@@ -121,6 +136,11 @@ class FusionEngine:
             )
 
         # Case 4: neither usable
+        if anpr_enabled and anpr.plate_number is not None:
+            if anpr.confidence < self.settings.anpr_min_confidence:
+                notes.append("low_confidence_anpr")
+        elif anpr_enabled:
+            notes.append("anpr_not_detected")
         notes.append("no_usable_signal")
         return FusionResult(
             identification_method=IdentificationMethod.UNRESOLVED,
@@ -133,6 +153,8 @@ class FusionEngine:
 
     @staticmethod
     def _plates_match(a: str | None, b: str | None) -> bool:
+        a = normalize_plate_number(a)
+        b = normalize_plate_number(b)
         if not a or not b:
             return False
-        return a.strip().upper().replace(" ", "") == b.strip().upper().replace(" ", "")
+        return a == b

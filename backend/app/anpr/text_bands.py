@@ -21,7 +21,11 @@ def find_text_bands(
     (TextBandPlateDetector) and to split a plate crop into separate
     lines for multi-line plates (TesseractOCREngine).
     """
+    if edged is None or not hasattr(edged, "shape") or edged.ndim != 2:
+        return []
     h, w = edged.shape
+    if h == 0 or w == 0:
+        return []
     row_density = edged.sum(axis=1) / 255.0
 
     kernel_size = max(3, h // 20)
