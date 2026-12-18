@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import pytesseract
 from app.anpr.text_bands import find_text_bands
+from app.anpr.reader import normalize_plate_number
 
 # State/UT code, two-digit RTO code, optional series, and 1-4 digit number.
 PLATE_PATTERN = re.compile(r"^[A-Z]{2}[0-9]{2}[A-Z]{0,3}[0-9]{1,4}$")
@@ -108,7 +109,7 @@ class TesseractOCREngine:
             yy0, yy1 = max(0, y0 - 2), min(h, y1 + 2)
             line_texts.append(self._ocr_once(plate_crop[yy0:yy1, 0:w]))
 
-        combined = "".join(line_texts)
+        combined = normalize_plate_number("".join(line_texts))
         if not combined:
             return None
 
@@ -118,13 +119,21 @@ class TesseractOCREngine:
     def recognize(self, plate_crop) -> tuple[str | None, float]:
         if plate_crop is None:
             return None, 0.0
+        shape = getattr(plate_crop, "shape", None)
+        if shape is not None:
+            if len(shape) < 2 or min(shape[:2]) == 0:
+                return None, 0.0
 
         multi_line_result = self._try_multi_line(plate_crop)
         if multi_line_result is not None:
             return multi_line_result
 
-        attempts = [self._ocr_once(plate_crop)]
-        attempts.extend(self._ocr_once(c) for c in self._perspective_candidates(plate_crop))
+        attempts = [normalize_plate_number(self._ocr_once(plate_crop))]
+        attempts.extend(
+            normalize_plate_number(self._ocr_once(c))
+            for c in self._perspective_candidates(plate_crop)
+        )
+        attempts = [attempt for attempt in attempts if attempt]
 
         exact_matches = [a for a in attempts if PLATE_PATTERN.match(a)]
         if exact_matches:

@@ -4,7 +4,7 @@ import cv2
 
 from app.anpr.cv_detector import TextBandPlateDetector
 from app.anpr.ocr_engine import TesseractOCREngine
-from app.anpr.reader import ANPRSignal, BaseANPRReader
+from app.anpr.reader import ANPRSignal, BaseANPRReader, normalize_plate_number
 from app.anpr.vehicle_classifier import VehicleClassifier
 
 
@@ -17,15 +17,30 @@ class ANPRPipeline(BaseANPRReader):
     plaza camera feed but not a research-grade detector.
     """
 
-    def __init__(self, detector=None, ocr_engine=None, vehicle_classifier: VehicleClassifier | None = None):
+    def __init__(
+        self,
+        detector=None,
+        ocr_engine=None,
+        vehicle_classifier: VehicleClassifier | None = None,
+        min_confidence: float = 0.55,
+    ):
         self.detector = detector or TextBandPlateDetector()
         self.ocr_engine = ocr_engine or TesseractOCREngine()
         self.vehicle_classifier = vehicle_classifier
+        if not 0.0 <= min_confidence <= 1.0:
+            raise ValueError("min_confidence must be between 0 and 1")
+        self.min_confidence = min_confidence
 
     def preprocess(self, frame):
         """Grayscale, denoise, edge-detect. Returns both the original
         frame (needed later for cropping/OCR) and the edge map (needed
         for the text-band detector)."""
+        if (
+            frame is None
+            or getattr(frame, "ndim", 0) != 3
+            or min(frame.shape[:2]) == 0
+        ):
+            raise ValueError("frame must be a non-empty BGR image")
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         gray = cv2.bilateralFilter(gray, 11, 17, 17)
         edged = cv2.Canny(gray, 30, 200)
@@ -40,10 +55,33 @@ class ANPRPipeline(BaseANPRReader):
     def run_ocr(self, plate_crop) -> ANPRSignal:
         """Run OCR on the cropped plate and return a confidence score."""
         text, confidence = self.ocr_engine.recognize(plate_crop)
-        return ANPRSignal(plate_number=text, confidence=confidence)
+        normalized = normalize_plate_number(text)
+        if normalized is None:
+            return ANPRSignal(
+                plate_number=None,
+                confidence=0.0,
+                requires_review=True,
+                review_reason="plate_not_detected",
+            )
+        if confidence < self.min_confidence:
+            return ANPRSignal(
+                plate_number=normalized,
+                confidence=confidence,
+                requires_review=True,
+                review_reason="low_confidence_plate",
+            )
+        return ANPRSignal(plate_number=normalized, confidence=confidence)
 
     def read(self, frame) -> ANPRSignal:
-        pre = self.preprocess(frame)
+        try:
+            pre = self.preprocess(frame)
+        except (AttributeError, cv2.error, ValueError):
+            return ANPRSignal(
+                plate_number=None,
+                confidence=0.0,
+                requires_review=True,
+                review_reason="invalid_frame",
+            )
         crop = self.detect_plate_region(pre)
         signal = self.run_ocr(crop)
         if self.vehicle_classifier is not None:

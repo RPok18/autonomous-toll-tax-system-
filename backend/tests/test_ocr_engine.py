@@ -39,3 +39,18 @@ def test_recognize_does_not_mark_invalid_plate_formats_confident(monkeypatch, pl
     monkeypatch.setattr(engine, "_perspective_candidates", lambda crop: [])
 
     assert engine.recognize(object()) == (plate, 0.35)
+
+
+def test_recognize_normalizes_ocr_output(monkeypatch):
+    engine = TesseractOCREngine()
+    monkeypatch.setattr(engine, "_try_multi_line", lambda crop: None)
+    monkeypatch.setattr(engine, "_ocr_once", lambda crop: " mh-12 ab 1234 ")
+    monkeypatch.setattr(engine, "_perspective_candidates", lambda crop: [])
+
+    assert engine.recognize(object()) == ("MH12AB1234", 0.85)
+
+
+def test_recognize_empty_crop_returns_unreadable():
+    engine = TesseractOCREngine()
+
+    assert engine.recognize(None) == (None, 0.0)

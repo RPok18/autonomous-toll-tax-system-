@@ -7,12 +7,11 @@ from decimal import Decimal
 from pydantic import BaseModel, Field, field_validator
 
 from app.models.enums import VehicleClass
+from app.anpr.reader import normalize_plate_number
 from app.schemas.base import ORMBase
 from app.schemas.transaction import TransactionRead
 
 
-def normalize_plate_number(value: str) -> str:
-    return "".join(character for character in value.upper() if character.isalnum())
 
 
 class VehicleCreate(BaseModel):

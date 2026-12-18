@@ -16,6 +16,8 @@ class YoloVehicleClassifier:
     """Detects and classifies vehicles using a fine-tuned YOLO model."""
 
     def __init__(self, weights_path: str, conf_threshold: float = 0.25):
+        if not 0.0 <= conf_threshold <= 1.0:
+            raise ValueError("conf_threshold must be between 0 and 1")
         self.model = YOLO(weights_path)
         self.conf_threshold = conf_threshold
         names = self.model.names
@@ -33,6 +35,10 @@ class YoloVehicleClassifier:
         boxes = results[0].boxes
         best_idx = int(boxes.conf.argmax())
         class_id = int(boxes.cls[best_idx])
-        class_name = self.class_names[class_id]
         confidence = float(boxes.conf[best_idx])
+        if confidence < self.conf_threshold:
+            return None, None
+        if class_id not in self.class_names:
+            return None, None
+        class_name = self.class_names[class_id]
         return VehicleClass(class_name), confidence

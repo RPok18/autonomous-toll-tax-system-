@@ -13,6 +13,16 @@ class ANPRSignal:
     confidence: float  # 0.0-1.0
     vehicle_class: VehicleClass | None = None
     vehicle_class_confidence: float | None = None
+    requires_review: bool = False
+    review_reason: str | None = None
+
+
+def normalize_plate_number(value: str | None) -> str | None:
+    """Normalize OCR text using the plate format used by the toll system."""
+    if value is None:
+        return None
+    normalized = "".join(character for character in value.upper() if character.isalnum())
+    return normalized or None
 
 
 class BaseANPRReader:
