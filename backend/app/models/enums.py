@@ -15,6 +15,15 @@ class VehicleClass(str, enum.Enum):
     UNKNOWN = "unknown"
 
 
+class ExemptionType(str, enum.Enum):
+    PRESIDENT = "president"
+    VICE_PRESIDENT = "vice_president"
+    DEFENCE = "defence"
+    GOVERNMENT = "government"
+    EMERGENCY = "emergency"
+    OTHER = "other"
+
+
 class TollingType(str, enum.Enum):
     OPEN = "open"
     CLOSED = "closed"

@@ -111,12 +111,50 @@ class MissingTariffCalculator:
         raise vehicle_api.TariffNotFoundError("missing tariff")
 
 
+class ExemptTollCalculator:
+    def __init__(self, db):
+        self.db = db
+
+    def calculate(self, trip, vehicle, *, lane_id, identification_method):
+        now = datetime.now(timezone.utc)
+        return Transaction(
+            transaction_id=uuid.uuid4(),
+            plaza_id=self.db.plaza.plaza_id,
+            lane_id=lane_id,
+            trip_id=None,
+            vehicle_id=vehicle.vehicle_id,
+            tariff_id=None,
+            plate_number=vehicle.plate_number,
+            identification_method=identification_method,
+            vehicle_class=vehicle.vehicle_class,
+            base_amount=Decimal("0.00"),
+            discount_amount=Decimal("0.00"),
+            surcharge_amount=Decimal("0.00"),
+            amount_charged=Decimal("0.00"),
+            currency="INR",
+            payment_status=PaymentStatus.PENDING,
+            applied_rules=[
+                {
+                    "rule": "exempt_vehicle",
+                    "effect": "exemption",
+                    "exemption_category": vehicle.exemption_category,
+                    "amount": "0.00",
+                }
+            ],
+            is_exception=False,
+            transaction_time=now,
+            created_at=now,
+        )
+
+
 def make_session(balance: str = "100.00") -> FakeSession:
     vehicle = SimpleNamespace(
         vehicle_id=uuid.uuid4(),
         plate_number="MH12AB1234",
         vehicle_class=VehicleClass.CAR_JEEP_VAN,
         balance=Decimal(balance),
+        is_exempt=False,
+        exemption_category=None,
     )
     plaza = SimpleNamespace(plaza_id=uuid.uuid4(), plaza_code="PLZ-A", is_active=True)
     return FakeSession(vehicle=vehicle, plaza=plaza)
@@ -154,6 +192,28 @@ def test_toll_charge_creates_transaction_and_debits_balance(monkeypatch):
     assert audit_entry.metadata_json["plate_number"] == "MH12AB1234"
     assert audit_entry.metadata_json["amount_charged"] == "65.00"
     assert audit_entry.created_at.tzinfo is not None
+
+
+def test_exempt_vehicle_is_not_debited(monkeypatch):
+    db = make_session(balance="100.00")
+    db.vehicle.is_exempt = True
+    db.vehicle.exemption_category = "president"
+    monkeypatch.setattr(vehicle_api, "TollCalculator", ExemptTollCalculator)
+
+    result = vehicle_api.charge_vehicle(
+        TollChargeRequest(plate_number="mh12ab1234", plaza_code="plz-a"),
+        db,
+        {"username": "operator"},
+    )
+
+    transaction = next(item for item in db.added if isinstance(item, Transaction))
+    assert db.vehicle.balance == Decimal("100.00")
+    assert result.balance_after == Decimal("100.00")
+    assert result.transaction.amount_charged == Decimal("0.00")
+    assert transaction.applied_rules[0]["exemption_category"] == "president"
+    (audit_entry,) = [item for item in db.added if isinstance(item, AuditLog)]
+    assert audit_entry.metadata_json["is_exempt"] is True
+    assert audit_entry.metadata_json["exemption_category"] == "president"
 
 
 def test_unknown_plate_returns_404_without_creating_transaction(monkeypatch):
