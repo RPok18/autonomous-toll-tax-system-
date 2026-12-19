@@ -5,6 +5,8 @@ from app.toll.calculator import (
     ReturnTripDiscountRule,
     SQLAlchemyTariffRepository,
     TariffNotFoundError,
+    MissingTollDataError,
+    TollCalculationError,
     TollCalculator,
 )
 
@@ -15,5 +17,7 @@ __all__ = [
     "ReturnTripDiscountRule",
     "SQLAlchemyTariffRepository",
     "TariffNotFoundError",
+    "MissingTollDataError",
+    "TollCalculationError",
     "TollCalculator",
 ]
