@@ -220,6 +220,7 @@ def test_resolving_sets_resolved_at_once(client, auth, db, seed):
     db.refresh(record)
     assert record.resolved_at.isoformat().replace("+00:00", "Z") == first["resolved_at"].replace("+00:00", "Z")
     assert record.resolution_note == first["resolution_note"]
+    assert len(audit_rows(db, "resolve_exception")) == 1
 
 
 def test_an_exception_created_as_resolved_gets_resolved_at(client, auth, seed):
@@ -231,6 +232,10 @@ def test_an_exception_created_as_resolved_gets_resolved_at(client, auth, seed):
 
     assert response.status_code == 201
     assert response.json()["resolved_at"] is not None
+    rows = audit_rows(db, "create_exception")
+    assert len(rows) == 1
+    assert rows[0].resource_id == response.json()["exception_id"]
+    assert rows[0].metadata_json == {"resolved": True}
 
 
 @pytest.mark.parametrize("note", ["", "   ", "x" * 1001])
@@ -282,3 +287,4 @@ def test_read_only_roles_cannot_resolve_or_change_the_note(client, auth, db, see
     db.refresh(record)
     assert record.resolved is False
     assert record.resolution_note is None
+    assert len(audit_rows(db, "access_denied")) == 1

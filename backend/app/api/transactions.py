@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.audit import log_action
@@ -55,6 +56,18 @@ def _list_transaction_history(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="'from' must be before or equal to 'to'",
         )
+    lower_bounds = [value for value in (start_time, from_time) if value is not None]
+    upper_bounds = [value for value in (end_time, to_time) if value is not None]
+    if lower_bounds and upper_bounds:
+        effective_start = max(lower_bounds)
+        effective_end = min(upper_bounds)
+        if effective_start > effective_end or (
+            effective_start == effective_end and to_time is not None and effective_end == to_time
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="combined time range is empty or reversed",
+            )
 
     normalized_plate = normalize_plate_number(plate_number) if plate_number is not None else None
     if plate_number is not None and not normalized_plate:
@@ -110,17 +123,60 @@ def create_transaction(
     identity=Depends(require_role(UserRole.OPERATOR, UserRole.ADMIN)),
 ) -> Transaction:
     transaction = Transaction(**payload.model_dump())
-    db.add(transaction)
-    db.commit()
-    db.refresh(transaction)
+    if transaction.trip_id is not None:
+        duplicate = (
+            db.query(Transaction)
+            .filter_by(
+                trip_id=transaction.trip_id,
+                plaza_id=transaction.plaza_id,
+                lane_id=transaction.lane_id,
+            )
+            .first()
+        )
+        if duplicate is not None:
+            log_action(
+                db,
+                actor=str(identity.get("sub")),
+                action="duplicate_transaction_rejected",
+                resource_type="transaction",
+                resource_id=str(duplicate.transaction_id),
+                metadata={
+                    "trip_id": str(transaction.trip_id),
+                    "plaza_id": str(transaction.plaza_id),
+                    "lane_id": transaction.lane_id,
+                },
+            )
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Duplicate transaction event")
 
-    log_action(
-        db,
-        actor=str(identity.get("sub")),
-        action="create_transaction",
-        resource_type="transaction",
-        resource_id=str(transaction.transaction_id),
-    )
+    db.add(transaction)
+    try:
+        db.flush()
+        log_action(
+            db,
+            actor=str(identity.get("sub")),
+            action="create_transaction",
+            resource_type="transaction",
+            resource_id=str(transaction.transaction_id),
+            metadata={"trip_id": str(transaction.trip_id) if transaction.trip_id else None},
+        )
+    except IntegrityError as exc:
+        db.rollback()
+        constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if constraint_name != "uq_transactions_trip_plaza_lane":
+            raise
+        log_action(
+            db,
+            actor=str(identity.get("sub")),
+            action="duplicate_transaction_rejected",
+            resource_type="transaction",
+            metadata={
+                "trip_id": str(transaction.trip_id),
+                "plaza_id": str(transaction.plaza_id),
+                "lane_id": transaction.lane_id,
+            },
+        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Duplicate transaction event") from exc
+    db.refresh(transaction)
     return transaction
 
 
