@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, String, Numeric, Boolean, DateTime, ForeignKey, JSON
+from sqlalchemy import Column, String, Numeric, Boolean, DateTime, ForeignKey, JSON, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import relationship
 
@@ -14,6 +14,9 @@ class Transaction(Base):
     """One auditable toll charge event — matches transactions in db/schema.sql."""
 
     __tablename__ = "transactions"
+    __table_args__ = (
+        UniqueConstraint("trip_id", "plaza_id", "lane_id", name="uq_transactions_trip_plaza_lane"),
+    )
 
     transaction_id = Column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     plaza_id = Column(PG_UUID(as_uuid=True), ForeignKey("plazas.plaza_id"), nullable=False)

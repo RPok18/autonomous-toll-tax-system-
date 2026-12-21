@@ -146,6 +146,20 @@ def test_transaction_history_rejects_reversed_time_range():
     assert exc_info.value.detail == "start_time must be before or equal to end_time"
 
 
+def test_transaction_history_rejects_conflicting_bound_aliases():
+    now = datetime.now(timezone.utc)
+
+    with pytest.raises(HTTPException) as exc_info:
+        transaction_api._list_transaction_history(
+            FakeSession([]),
+            start_time=now,
+            to_time=now - timedelta(seconds=1),
+        )
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail == "combined time range is empty or reversed"
+
+
 def test_transaction_history_rejects_timezone_naive_range():
     with pytest.raises(HTTPException) as exc_info:
         transaction_api.list_transactions(
@@ -161,6 +175,17 @@ def test_transaction_history_rejects_timezone_naive_range():
 
     assert exc_info.value.status_code == 422
     assert exc_info.value.detail == "start_time must include a timezone"
+
+
+def test_transaction_history_rejects_timezone_naive_alias_range():
+    with pytest.raises(HTTPException) as exc_info:
+        transaction_api._list_transaction_history(
+            FakeSession([]),
+            from_time=datetime(2026, 12, 14),
+        )
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail == "from must include a timezone"
 
 
 def test_transaction_history_rejects_empty_normalized_plate():
