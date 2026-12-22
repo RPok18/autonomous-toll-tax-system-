@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.database import SessionLocal, init_db
+from app.database import SessionLocal
 from app.models.plaza import Plaza
 from app.models.segment import Segment
 from app.models.trip import Trip
@@ -27,7 +27,6 @@ def print_transaction(label: str, transaction) -> None:
 
 
 def main():
-    init_db()
     db = SessionLocal()
     try:
         calculator = TollCalculator(db)

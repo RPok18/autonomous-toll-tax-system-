@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 
 from app.api import api_router
 from app.config import get_settings
-from app.database import init_db
+from app.database import check_database_connection
 
 settings = get_settings()
 
@@ -22,9 +22,13 @@ app.mount(
 
 @app.on_event("startup")
 def on_startup() -> None:
-    init_db()
+    check_database_connection()
 
 
 @app.get("/health")
 def health() -> dict:
+    try:
+        check_database_connection()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
     return {"status": "ok"}
