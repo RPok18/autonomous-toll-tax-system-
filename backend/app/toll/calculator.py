@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Protocol
 
 from sqlalchemy import or_
@@ -20,10 +20,40 @@ NIGHT_START = time(22, 0)
 NIGHT_END = time(6, 0)
 
 
-class TariffNotFoundError(Exception):
+class TollCalculationError(ValueError):
+    """Base exception for toll calculations that cannot be completed safely."""
+
+
+class MissingTollDataError(TollCalculationError):
+    """Raised when required trip, vehicle, tariff, or charge data is missing."""
+
+
+class TariffNotFoundError(TollCalculationError):
     """Raised when no tariff row covers the trip's scope, vehicle class,
     and date. The caller decides whether to retry, flag an exception
     record, or fall back to a default — this service does not guess."""
+
+
+CENT = Decimal("0.01")
+
+
+def _as_decimal(value, field_name: str) -> Decimal:
+    if value is None:
+        raise MissingTollDataError(f"{field_name} is required")
+    try:
+        amount = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise MissingTollDataError(f"{field_name} must be a valid decimal") from exc
+    if not amount.is_finite():
+        raise MissingTollDataError(f"{field_name} must be a finite decimal")
+    return amount
+
+
+def _money(value, field_name: str) -> Decimal:
+    amount = _as_decimal(value, field_name)
+    if amount < 0:
+        raise MissingTollDataError(f"{field_name} cannot be negative")
+    return amount.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 class TariffRepository(Protocol):
@@ -58,14 +88,18 @@ class ChargeRule(Protocol):
 class BaseChargeCalculator:
     def calculate(self, trip: Trip, tariff: Tariff) -> Decimal:
         if trip.segment_id is None:
-            return tariff.base_fare
+            return _money(tariff.base_fare, "tariff.base_fare")
 
         distance = trip.distance_travelled_km
         if distance is None:
-            return tariff.base_fare
+            raise MissingTollDataError("distance_travelled_km is required for closed tolling")
+        distance = _as_decimal(distance, "distance_travelled_km")
+        if distance < 0:
+            raise MissingTollDataError("distance_travelled_km cannot be negative")
 
-        rate = tariff.rate_per_km or Decimal("0")
-        return tariff.base_fare + (rate * distance)
+        base_fare = _money(tariff.base_fare, "tariff.base_fare")
+        rate = _money(tariff.rate_per_km or Decimal("0"), "tariff.rate_per_km")
+        return _money(base_fare + (rate * distance), "base_amount")
 
 
 class SQLAlchemyTariffRepository:
@@ -139,9 +173,11 @@ class ReturnTripDiscountRule:
         base_amount: Decimal,
         charge_time: datetime,
     ) -> dict | None:
-        percent = tariff.return_trip_discount_percent or Decimal("0")
+        percent = _money(tariff.return_trip_discount_percent or Decimal("0"), "return_trip_discount_percent")
         if percent <= 0:
             return None
+        if percent > Decimal("100"):
+            raise MissingTollDataError("return_trip_discount_percent cannot exceed 100")
 
         prior_transaction = self.tariff_repository.find_prior_open_toll_transaction(
             trip,
@@ -152,7 +188,7 @@ class ReturnTripDiscountRule:
         if prior_transaction is None:
             return None
 
-        amount = (base_amount * percent / Decimal("100")).quantize(Decimal("0.01"))
+        amount = _money(base_amount * percent / Decimal("100"), "return_trip_discount_amount")
         return {
             "rule": "return_trip_discount",
             "effect": "discount",
@@ -174,9 +210,11 @@ class LocalResidentDiscountRule:
         base_amount: Decimal,
         charge_time: datetime,
     ) -> dict | None:
-        percent = tariff.local_resident_discount_percent or Decimal("0")
+        percent = _money(tariff.local_resident_discount_percent or Decimal("0"), "local_resident_discount_percent")
         if percent <= 0:
             return None
+        if percent > Decimal("100"):
+            raise MissingTollDataError("local_resident_discount_percent cannot exceed 100")
 
         plaza = self.tariff_repository.get_entry_plaza(trip)
         if plaza is None or vehicle.registration_state != plaza.state_code:
@@ -201,7 +239,7 @@ class NightSurchargeRule:
         base_amount: Decimal,
         charge_time: datetime,
     ) -> dict | None:
-        percent = tariff.night_surcharge_percent or Decimal("0")
+        percent = _money(tariff.night_surcharge_percent or Decimal("0"), "night_surcharge_percent")
         if percent <= 0:
             return None
 
@@ -262,10 +300,57 @@ class TollCalculator:
         tag_id: str | None = None,
         tag_confidence: Decimal | None = None,
     ) -> Transaction:
-        charge_time = trip.exit_time or trip.entry_time
+        if trip is None or vehicle is None:
+            raise MissingTollDataError("trip and vehicle are required")
+        charge_time = getattr(trip, "exit_time", None) or getattr(trip, "entry_time", None)
+        if charge_time is None:
+            raise MissingTollDataError("trip.entry_time or trip.exit_time is required")
+        if not getattr(trip, "entry_plaza_id", None):
+            raise MissingTollDataError("trip.entry_plaza_id is required")
+        if getattr(vehicle, "vehicle_id", None) is None:
+            raise MissingTollDataError("vehicle.vehicle_id is required")
         charge_date = charge_time.date()
 
+        is_exempt = getattr(vehicle, "is_exempt", False)
+        vehicle_class = getattr(vehicle, "vehicle_class", None)
+        exempt_class = getattr(vehicle_class, "value", vehicle_class) == "exempt_other"
+        if is_exempt or exempt_class:
+            category = getattr(vehicle, "exemption_category", None)
+            if hasattr(category, "value"):
+                category = category.value
+            category = category or ("exempt_other" if exempt_class else "other")
+            charging_plaza_id = trip.exit_plaza_id or trip.entry_plaza_id
+            return Transaction(
+                plaza_id=charging_plaza_id,
+                lane_id=lane_id,
+                trip_id=trip.trip_id,
+                vehicle_id=vehicle.vehicle_id,
+                tariff_id=None,
+                plate_number=vehicle.plate_number,
+                plate_confidence=plate_confidence,
+                tag_id=tag_id,
+                tag_confidence=tag_confidence,
+                identification_method=identification_method,
+                vehicle_class=vehicle.vehicle_class,
+                base_amount=Decimal("0.00"),
+                discount_amount=Decimal("0.00"),
+                surcharge_amount=Decimal("0.00"),
+                amount_charged=Decimal("0.00"),
+                currency="INR",
+                payment_status=PaymentStatus.PENDING,
+                applied_rules=[
+                    {
+                        "rule": "exempt_vehicle",
+                        "effect": "exemption",
+                        "exemption_category": str(category),
+                        "amount": "0.00",
+                    }
+                ],
+                is_exception=False,
+            )
+
         tariff = self._resolve_tariff(trip, vehicle, charge_date)
+        self._validate_tariff(trip, vehicle, tariff, charge_date)
         base_amount = self._compute_base_amount(trip, tariff)
 
         applied_rules: list[dict] = [
@@ -284,18 +369,35 @@ class TollCalculator:
             result = rule.apply(trip, vehicle, tariff, base_amount, charge_time)
             if result is None:
                 continue
-            applied_rules.append(result)
-            if result.get("effect") == "surcharge" or result["rule"] == "night_surcharge":
-                surcharge_amount += result["amount"]
+            if not isinstance(result, dict) or "rule" not in result or "effect" not in result:
+                raise MissingTollDataError("Charge rule result must include rule and effect")
+            if "amount" not in result:
+                raise MissingTollDataError(f"Charge rule {result['rule']} did not return an amount")
+
+            requested_amount = _money(result["amount"], f"{result['rule']}_amount")
+            audit_result = dict(result)
+            if result.get("effect") == "surcharge":
+                surcharge_amount += requested_amount
+                audit_result["amount"] = str(requested_amount)
+            elif result.get("effect") == "discount":
+                remaining_discount = max(base_amount - discount_amount, Decimal("0"))
+                applied_amount = min(requested_amount, remaining_discount)
+                if applied_amount == Decimal("0"):
+                    continue
+                discount_amount += applied_amount
+                audit_result["amount"] = str(applied_amount)
+                if requested_amount > applied_amount:
+                    audit_result["requested_amount"] = str(requested_amount)
+                    audit_result["capped"] = True
             else:
-                discount_amount += result["amount"]
+                raise MissingTollDataError(
+                    f"Charge rule {result['rule']} has unsupported effect: {result['effect']}"
+                )
+            applied_rules.append(audit_result)
 
-        # Discounts can never exceed the base amount.
-        discount_amount = min(discount_amount, base_amount)
-
-        amount_charged = base_amount - discount_amount + surcharge_amount
-        if amount_charged < 0:
-            amount_charged = Decimal("0")
+        discount_amount = _money(min(discount_amount, base_amount), "discount_amount")
+        surcharge_amount = _money(surcharge_amount, "surcharge_amount")
+        amount_charged = _money(base_amount - discount_amount + surcharge_amount, "amount_charged")
 
         charging_plaza_id = trip.exit_plaza_id or trip.entry_plaza_id
 
@@ -323,6 +425,51 @@ class TollCalculator:
 
     def _resolve_tariff(self, trip: Trip, vehicle: Vehicle, charge_date: date) -> Tariff:
         return self.tariff_repository.resolve(trip, vehicle, charge_date)
+
+    def _validate_tariff(
+        self,
+        trip: Trip,
+        vehicle: Vehicle,
+        tariff: Tariff,
+        charge_date: date,
+    ) -> None:
+        if tariff is None:
+            raise TariffNotFoundError("No applicable tariff found")
+
+        if getattr(tariff, "effective_from", None) is not None:
+            effective_from = tariff.effective_from
+            effective_from = effective_from.date() if hasattr(effective_from, "date") else effective_from
+            if effective_from > charge_date:
+                raise TariffNotFoundError(
+                    f"No tariff is effective on {charge_date.isoformat()}"
+                )
+
+        effective_to = getattr(tariff, "effective_to", None)
+        if effective_to is not None:
+            effective_to = effective_to.date() if hasattr(effective_to, "date") else effective_to
+            if effective_to < charge_date:
+                raise TariffNotFoundError(
+                    f"No tariff is effective on {charge_date.isoformat()}"
+                )
+
+        tariff_vehicle_class = getattr(tariff, "vehicle_class", None)
+        if tariff_vehicle_class is not None:
+            actual_class = getattr(tariff_vehicle_class, "value", tariff_vehicle_class)
+            vehicle_class = getattr(vehicle.vehicle_class, "value", vehicle.vehicle_class)
+            if actual_class != vehicle_class:
+                raise TariffNotFoundError("Tariff vehicle class does not match the vehicle")
+
+        if getattr(trip, "segment_id", None) is not None:
+            tariff_segment_id = getattr(tariff, "segment_id", None)
+            if tariff_segment_id is not None and tariff_segment_id != trip.segment_id:
+                raise TariffNotFoundError("Tariff segment does not match the trip")
+        else:
+            tariff_plaza_id = getattr(tariff, "plaza_id", None)
+            if tariff_plaza_id is not None and tariff_plaza_id != trip.entry_plaza_id:
+                raise TariffNotFoundError("Tariff plaza does not match the trip")
+
+        if not getattr(tariff, "currency", None):
+            raise MissingTollDataError("tariff.currency is required")
 
     def _compute_base_amount(self, trip: Trip, tariff: Tariff) -> Decimal:
         return self.base_charge_calculator.calculate(trip, tariff)

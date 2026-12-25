@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.security import hash_password
-from app.database import SessionLocal, init_db
+from app.database import SessionLocal
 from app.models.device import Device
 from app.models.enums import (
     DeviceStatus,
@@ -37,7 +37,6 @@ def get_or_create(db, model, defaults=None, **lookup):
 
 
 def seed():
-    init_db()
     db = SessionLocal()
     try:
         # --- Highways -----------------------------------------------------

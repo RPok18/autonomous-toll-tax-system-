@@ -26,6 +26,8 @@ class TollContext:
     is_local_resident: bool = False
     is_return_trip_within_window: bool = False
     tag_not_found: bool = False
+    is_exempt: bool = False
+    exemption_category: str | None = None
 
 
 @dataclass
@@ -76,6 +78,29 @@ class PolicyEngine:
         context = context or TollContext()
         plaza = self._plaza_config(plaza_id)
         applied_rules: list[str] = []
+
+        if context.is_exempt or vehicle_class in (
+            VehicleClass.TWO_WHEELER,
+            VehicleClass.EXEMPT_OTHER,
+        ):
+            rule_name = "exempt_vehicle"
+            if context.exemption_category:
+                rule_name = f"exempt_vehicle:{context.exemption_category}"
+            elif vehicle_class == VehicleClass.TWO_WHEELER:
+                rule_name = "exempt_vehicle:two_wheeler"
+            elif vehicle_class == VehicleClass.EXEMPT_OTHER:
+                rule_name = "exempt_vehicle:exempt_other"
+            return TollComputation(
+                plaza_id=plaza_id,
+                vehicle_class=vehicle_class.value,
+                base_rate=0.0,
+                time_of_day_multiplier=1.0,
+                discount_percent=0.0,
+                surcharge_percent=0.0,
+                amount_charged=0.0,
+                applied_rules=[rule_name],
+                currency=plaza.get("currency", "INR"),
+            )
 
         base_rate = float(plaza["base_rates"].get(vehicle_class.value, plaza["base_rates"]["unknown"]))
 

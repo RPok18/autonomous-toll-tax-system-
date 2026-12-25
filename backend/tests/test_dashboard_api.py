@@ -9,8 +9,10 @@ import pytest
 
 from app.models.enums import ExceptionType, IdentificationMethod, PaymentStatus
 from app.models.exception import ExceptionRecord
+from app.models.plaza import Plaza
 from app.models.transaction import Transaction
-from helpers import add_exception
+from app.models.trip import Trip
+from helpers import add_exception, add_vehicle, audit_rows
 
 NOW = datetime(2026, 10, 25, 12, 0, tzinfo=timezone.utc)
 
@@ -76,6 +78,193 @@ def test_transaction_filter_total_and_date_range(client, auth, db, seed):
     assert response.status_code == 200
     assert response.headers["x-total-count"] == "1"
     assert [r["payment_status"] for r in response.json()] == ["failed"]
+
+
+def test_transaction_filters_combine_vehicle_plate_plaza_status_exception_and_dates(
+    client, auth, db, seed
+):
+    vehicle = add_vehicle(db)
+    other_vehicle = add_vehicle(db, plate_number="KA01AB1234")
+    other_plaza = Plaza(
+        highway_id=seed.highway.highway_id,
+        plaza_code="PLZ-OTHER",
+        name="Other Plaza",
+        state_code="MH",
+        num_lanes=1,
+    )
+    db.add(other_plaza)
+    db.commit()
+
+    matching = Transaction(
+        plaza_id=seed.plaza.plaza_id,
+        lane_id="L1",
+        vehicle_id=vehicle.vehicle_id,
+        plate_number="MH12AB1234",
+        payment_status=PaymentStatus.PAID,
+        is_exception=False,
+        transaction_time=NOW,
+    )
+    rows = [
+        matching,
+        Transaction(
+            plaza_id=other_plaza.plaza_id,
+            lane_id="L1",
+            vehicle_id=vehicle.vehicle_id,
+            plate_number="MH12AB1234",
+            payment_status=PaymentStatus.PAID,
+            is_exception=False,
+            transaction_time=NOW,
+        ),
+        Transaction(
+            plaza_id=seed.plaza.plaza_id,
+            lane_id="L1",
+            vehicle_id=other_vehicle.vehicle_id,
+            plate_number="MH12AB1234",
+            payment_status=PaymentStatus.PAID,
+            is_exception=False,
+            transaction_time=NOW,
+        ),
+        Transaction(
+            plaza_id=seed.plaza.plaza_id,
+            lane_id="L1",
+            vehicle_id=vehicle.vehicle_id,
+            plate_number="MH12AB1234",
+            payment_status=PaymentStatus.FAILED,
+            is_exception=False,
+            transaction_time=NOW,
+        ),
+        Transaction(
+            plaza_id=seed.plaza.plaza_id,
+            lane_id="L1",
+            vehicle_id=vehicle.vehicle_id,
+            plate_number="MH12AB1234",
+            payment_status=PaymentStatus.PAID,
+            is_exception=True,
+            transaction_time=NOW,
+        ),
+        Transaction(
+            plaza_id=seed.plaza.plaza_id,
+            lane_id="L1",
+            vehicle_id=vehicle.vehicle_id,
+            plate_number="MH12AB1234",
+            payment_status=PaymentStatus.PAID,
+            is_exception=False,
+            transaction_time=NOW - timedelta(days=2),
+        ),
+    ]
+    db.add_all(rows)
+    db.commit()
+
+    response = client.get(
+        "/transactions",
+        params={
+            "vehicle_id": str(vehicle.vehicle_id),
+            "plate_number": "mh 12-ab 1234",
+            "plaza_id": str(seed.plaza.plaza_id),
+            "payment_status": "paid",
+            "is_exception": "false",
+            "start_time": (NOW - timedelta(hours=1)).isoformat(),
+            "end_time": (NOW + timedelta(hours=1)).isoformat(),
+        },
+        headers=auth("operator"),
+    )
+
+    assert response.status_code == 200
+    assert response.headers["x-total-count"] == "1"
+    assert [row["transaction_id"] for row in response.json()] == [str(matching.transaction_id)]
+
+
+def test_transaction_list_empty_page_has_zero_total(client, auth):
+    response = client.get(
+        "/transactions?plate_number=NO-MATCH&limit=1&offset=5",
+        headers=auth("operator"),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []
+    assert response.headers["x-total-count"] == "0"
+
+
+def test_transaction_list_rejects_reversed_and_timezone_naive_ranges(client, auth):
+    reversed_range = client.get(
+        "/transactions",
+        params={
+            "from": NOW.isoformat(),
+            "to": (NOW - timedelta(seconds=1)).isoformat(),
+        },
+        headers=auth("operator"),
+    )
+    naive_range = client.get(
+        "/transactions?start_time=2026-10-25T12:00:00",
+        headers=auth("operator"),
+    )
+
+    assert reversed_range.status_code == 422
+    assert naive_range.status_code == 422
+
+
+def test_cross_parameter_reversed_range_is_rejected(client, auth):
+    response = client.get(
+        "/transactions",
+        params={
+            "start_time": NOW.isoformat(),
+            "to": (NOW - timedelta(seconds=1)).isoformat(),
+        },
+        headers=auth("operator"),
+    )
+
+    assert response.status_code == 422
+
+
+def test_duplicate_trip_plaza_lane_transaction_is_rejected_and_audited(
+    client, auth, db, seed
+):
+    vehicle = add_vehicle(db)
+    trip = Trip(
+        vehicle_id=vehicle.vehicle_id,
+        entry_plaza_id=seed.plaza.plaza_id,
+        entry_time=NOW,
+    )
+    db.add(trip)
+    db.commit()
+    payload = {
+        "plaza_id": str(seed.plaza.plaza_id),
+        "lane_id": "L1",
+        "trip_id": str(trip.trip_id),
+    }
+
+    created = client.post("/transactions", json=payload, headers=auth("operator"))
+    duplicate = client.post("/transactions", json=payload, headers=auth("operator"))
+
+    assert created.status_code == 201
+    assert duplicate.status_code == 409
+    assert duplicate.json() == {"detail": "Duplicate transaction event"}
+    assert db.query(Transaction).filter_by(trip_id=trip.trip_id).count() == 1
+    created_audits = audit_rows(db, "create_transaction")
+    assert len(created_audits) == 1
+    assert created_audits[0].resource_id == created.json()["transaction_id"]
+    assert created_audits[0].metadata_json == {"trip_id": str(trip.trip_id)}
+    rejected = audit_rows(db, "duplicate_transaction_rejected")
+    assert len(rejected) == 1
+    assert rejected[0].metadata_json == {
+        "trip_id": str(trip.trip_id),
+        "plaza_id": str(seed.plaza.plaza_id),
+        "lane_id": "L1",
+    }
+
+
+def test_unauthorized_transaction_event_is_rejected_and_audited(
+    client, auth, db, seed
+):
+    response = client.post(
+        "/transactions",
+        json={"plaza_id": str(seed.plaza.plaza_id), "lane_id": "L1"},
+        headers=auth("viewer"),
+    )
+
+    assert response.status_code == 403
+    assert db.query(Transaction).count() == 0
+    assert len(audit_rows(db, "access_denied")) == 1
 
 
 @pytest.mark.parametrize("query", ["payment_status=nonsense", "offset=-1", "from=not-a-date"])

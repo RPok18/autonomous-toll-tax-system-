@@ -18,7 +18,9 @@ implementation can be introduced without changing the pipeline callers.
 
 Keep Tesseract as the current OCR baseline and preserve the replaceable OCR
 engine seam. Continue to use the Indian registration-plate pattern as a
-syntactic check for recognized text.
+syntactic check for recognized text: two state/UT letters, exactly two RTO
+digits, zero to three series letters, then one to four registration digits.
+The pattern accepts normalized text such as `MH12AB1234` and `MH121234`.
 
 Treat the current confidence values as heuristic scores, not calibrated
 probabilities: a pattern-matching read receives 0.85, a non-empty but
@@ -32,6 +34,9 @@ non-matching read receives 0.35, and an empty read receives 0.0.
   requiring a separately trained OCR model.
 - A syntactically valid plate can still be the wrong plate; format validation
   is not proof of identity.
+- The format rule does not train OCR weights or validate plate appearance.
+  Learning character recognition requires representative plate images paired
+  with verified transcriptions.
 - The fixed confidence scores should not be interpreted as measured
   probabilities or compared across OCR engines without calibration.
 - Tesseract's external binary is an operational dependency that must be

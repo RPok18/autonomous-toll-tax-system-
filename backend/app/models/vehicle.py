@@ -22,6 +22,7 @@ class Vehicle(Base):
     fastag_issuer_bank = Column(String(64), nullable=True)
     is_commercial = Column(Boolean, nullable=False, default=False)
     is_exempt = Column(Boolean, nullable=False, default=False)
+    exemption_category = Column(String(32), nullable=True)
     is_blacklisted = Column(Boolean, nullable=False, default=False)
     first_seen_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

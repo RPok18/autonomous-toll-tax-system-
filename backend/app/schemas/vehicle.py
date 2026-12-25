@@ -4,15 +4,14 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.models.enums import VehicleClass
+from app.models.enums import ExemptionType, VehicleClass
+from app.anpr.reader import normalize_plate_number
 from app.schemas.base import ORMBase
 from app.schemas.transaction import TransactionRead
 
 
-def normalize_plate_number(value: str) -> str:
-    return "".join(character for character in value.upper() if character.isalnum())
 
 
 class VehicleCreate(BaseModel):
@@ -24,7 +23,16 @@ class VehicleCreate(BaseModel):
     fastag_issuer_bank: str | None = None
     is_commercial: bool = False
     is_exempt: bool = False
+    exemption_category: ExemptionType | None = None
     is_blacklisted: bool = False
+
+    @model_validator(mode="after")
+    def apply_exemption_category(self):
+        if self.exemption_category is not None:
+            self.is_exempt = True
+        elif self.is_exempt and self.exemption_category is None:
+            self.exemption_category = ExemptionType.OTHER
+        return self
 
     @field_validator("plate_number")
     @classmethod
@@ -42,6 +50,7 @@ class VehicleRead(ORMBase):
     fastag_issuer_bank: str | None
     is_commercial: bool
     is_exempt: bool
+    exemption_category: ExemptionType | None
     is_blacklisted: bool
     first_seen_at: datetime
     created_at: datetime

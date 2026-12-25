@@ -13,6 +13,7 @@ instance/
 *.log
 media/plate_captures/
 data/raw/
+plates/ocr_annotations/
 *.pt
 *.onnx
 node_modules/

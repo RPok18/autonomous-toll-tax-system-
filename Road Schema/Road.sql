@@ -256,7 +256,8 @@ CREATE TABLE transactions (
     latency_ms           NUMERIC(8,2),                   -- end-to-end pipeline latency for this pass (P5)
 
     transaction_time     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_transactions_trip_plaza_lane UNIQUE (trip_id, plaza_id, lane_id)
 );
 
 CREATE INDEX ix_transactions_plaza_time ON transactions(plaza_id, transaction_time);

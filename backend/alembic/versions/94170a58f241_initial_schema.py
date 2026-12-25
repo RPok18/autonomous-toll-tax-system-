@@ -261,3 +261,34 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('exception_id')
     )
     # ### end Alembic commands ###
+
+
+def downgrade() -> None:
+    """Drop the initial schema in dependency order."""
+    for table_name in (
+        "exceptions",
+        "transactions",
+        "trips",
+        "tariffs",
+        "devices",
+        "segments",
+        "plazas",
+        "vehicles",
+        "users",
+        "highways",
+        "audit_logs",
+    ):
+        op.drop_table(table_name)
+
+    for enum_name in (
+        "user_role",
+        "device_status",
+        "device_type",
+        "exception_type",
+        "trip_status",
+        "payment_status",
+        "identification_method",
+        "tolling_type",
+        "vehicle_class",
+    ):
+        op.execute(f"DROP TYPE IF EXISTS {enum_name}")

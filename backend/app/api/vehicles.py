@@ -23,7 +23,7 @@ from app.schemas.vehicle import (
     VehicleRead,
     normalize_plate_number,
 )
-from app.toll import TariffNotFoundError, TollCalculator
+from app.toll import MissingTollDataError, TariffNotFoundError, TollCalculator
 
 router = APIRouter(prefix="/vehicles", tags=["vehicles"])
 
@@ -168,6 +168,18 @@ def charge_vehicle(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No applicable tariff found",
         ) from exc
+    except MissingTollDataError as exc:
+        _log_failed_charge(
+            db,
+            actor=actor,
+            plate_number=vehicle.plate_number,
+            plaza_code=payload.plaza_code,
+            reason=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
 
     amount = Decimal(transaction.amount_charged).quantize(Decimal("0.01"))
     if vehicle.balance < amount:
@@ -197,6 +209,8 @@ def charge_vehicle(
                 "plate_number": vehicle.plate_number,
                 "amount_charged": str(amount),
                 "balance_after": str(vehicle.balance),
+                "is_exempt": bool(getattr(vehicle, "is_exempt", False)),
+                "exemption_category": getattr(vehicle, "exemption_category", None),
             },
             created_at=datetime.now(timezone.utc),
         )

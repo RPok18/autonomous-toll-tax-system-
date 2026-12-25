@@ -39,8 +39,7 @@ def create_exception(
         values["resolved_at"] = datetime.now(timezone.utc)
     exception = ExceptionRecord(**values)
     db.add(exception)
-    db.commit()
-    db.refresh(exception)
+    db.flush()
 
     log_action(
         db,
@@ -48,7 +47,9 @@ def create_exception(
         action="create_exception",
         resource_type="exception",
         resource_id=str(exception.exception_id),
+        metadata={"resolved": exception.resolved},
     )
+    db.refresh(exception)
     return exception
 
 
@@ -117,8 +118,6 @@ def resolve_exception(
     exception.resolved = True
     exception.resolved_at = datetime.now(timezone.utc)
     exception.resolution_note = payload.resolution_note
-    db.commit()
-    db.refresh(exception)
 
     log_action(
         db,
@@ -128,6 +127,7 @@ def resolve_exception(
         resource_id=str(exception_id),
         metadata={"resolution_note": exception.resolution_note},
     )
+    db.refresh(exception)
     return exception
 
 
@@ -178,7 +178,13 @@ async def upload_exception_image(
     previous_image = exception.image_path
     exception.image_path = image_name
     try:
-        db.commit()
+        log_action(
+            db,
+            actor=str(identity["sub"]),
+            action="upload_plate_image",
+            resource_type="exception",
+            resource_id=str(exception_id),
+        )
     except SQLAlchemyError:
         db.rollback()
         image_path.unlink(missing_ok=True)
@@ -188,13 +194,6 @@ async def upload_exception_image(
     if previous_image and IMAGE_NAME.fullmatch(previous_image):
         (directory / previous_image).unlink(missing_ok=True)
 
-    log_action(
-        db,
-        actor=str(identity["sub"]),
-        action="upload_plate_image",
-        resource_type="exception",
-        resource_id=str(exception_id),
-    )
     return exception
 
 

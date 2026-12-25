@@ -39,7 +39,7 @@ class EmptySession:
 
 def test_plate_normalization_contract():
     assert normalize_plate_number(" mh 12-ab 1234 ") == "MH12AB1234"
-    assert normalize_plate_number(" --- ") == ""
+    assert normalize_plate_number(" --- ") is None
 
 
 def test_toll_charge_request_normalizes_plate_and_plaza():

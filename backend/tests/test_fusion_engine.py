@@ -28,3 +28,26 @@ def test_fusion_uses_configured_primary_signal_on_conflict(monkeypatch):
     assert result.identification_method is IdentificationMethod.HYBRID_RFID_PRIMARY
     assert result.plate_number == "DL8CAB1234"
     assert result.is_exception is True
+
+
+def test_fusion_marks_low_confidence_anpr_as_exception():
+    result = FusionEngine().resolve(
+        ANPRSignal("MH12AB1234", 0.30),
+        RFIDReadResult(None, 0.0, 20, False),
+    )
+
+    assert result.identification_method is IdentificationMethod.UNRESOLVED
+    assert result.is_exception is True
+    assert "low_confidence_anpr" in result.notes
+
+
+def test_fusion_rfid_fallback_marks_low_confidence_anpr_for_review():
+    result = FusionEngine().resolve(
+        ANPRSignal("MH12AB1234", 0.30),
+        RFIDReadResult("TAG-1", 0.9, 20, True),
+        "MH12AB1234",
+    )
+
+    assert result.identification_method is IdentificationMethod.RFID_ONLY
+    assert result.is_exception is True
+    assert "low_confidence_anpr" in result.notes

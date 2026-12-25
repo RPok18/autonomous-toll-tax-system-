@@ -1,5 +1,6 @@
 """SQLAlchemy engine, session factory, and declarative base."""
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.config import get_settings
@@ -25,9 +26,12 @@ def get_db():
         db.close()
 
 
-def init_db() -> None:
-    """Create all tables. Called on startup; replace with Alembic migrations
-    once the schema stabilizes."""
-    from app import models  # noqa: F401  (ensure models are registered)
-
-    Base.metadata.create_all(bind=engine)
+def check_database_connection() -> None:
+    """Verify PostgreSQL is reachable without exposing connection details."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        raise RuntimeError(
+            "Cannot connect to PostgreSQL; verify DATABASE_URL and that the database is running."
+        ) from None

@@ -262,6 +262,20 @@ def test_simulated_toll_calculator_uses_policy_amount():
     ) == CAR_TOLL
 
 
+def test_simulated_policy_exempts_presidential_vehicle():
+    policy = PolicyEngine()
+    context = TollContext(
+        timestamp=datetime(2026, 10, 1, 12),
+        is_exempt=True,
+        exemption_category="president",
+    )
+
+    result = policy.compute("plaza-01", VehicleClass.CAR_JEEP_VAN, context)
+
+    assert result.amount_charged == 0.0
+    assert result.applied_rules == ["exempt_vehicle:president"]
+
+
 def test_negative_passes_are_rejected():
     with pytest.raises(ValueError):
         run_scenario(SCENARIOS["S0"], seed=1, passes=-1)
