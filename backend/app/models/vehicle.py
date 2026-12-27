@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import CheckConstraint, Column, Numeric, String, Boolean, DateTime
+from sqlalchemy import CheckConstraint, Column, Date, Numeric, String, Boolean, DateTime, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import relationship
 
@@ -22,7 +22,18 @@ class Vehicle(Base):
     fastag_issuer_bank = Column(String(64), nullable=True)
     is_commercial = Column(Boolean, nullable=False, default=False)
     is_exempt = Column(Boolean, nullable=False, default=False)
-    exemption_category = Column(String(32), nullable=True)
+    exemption_category = Column(String(64), nullable=True)
+    exemption_evidence_reference = Column(String(128), nullable=True)
+    exemption_verified_at = Column(DateTime(timezone=True), nullable=True)
+    exemption_verified_by = Column(String(80), nullable=True)
+    exemption_valid_from = Column(Date, nullable=True)
+    exemption_valid_until = Column(Date, nullable=True)
+    exemption_scope_state = Column(String(2), nullable=True)
+    exemption_beneficiary_id = Column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("exemption_beneficiaries.exemption_beneficiary_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     is_blacklisted = Column(Boolean, nullable=False, default=False)
     first_seen_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

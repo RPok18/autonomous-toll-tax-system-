@@ -14,10 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.api import vehicles as vehicle_api
 from app.models.audit import AuditLog
-from app.models.enums import PaymentStatus, VehicleClass
+from app.models.enums import ExceptionType, ExemptionType, PaymentStatus, VehicleClass
+from app.models.exception import ExceptionRecord
 from app.models.transaction import Transaction
 from app.models.vehicle import Vehicle
-from app.schemas.vehicle import TollChargeRequest
+from app.schemas.vehicle import TollChargeRequest, VehicleCreate
 
 
 class FakeQuery:
@@ -74,7 +75,15 @@ class FixedTollCalculator:
     def __init__(self, db):
         self.db = db
 
-    def calculate(self, trip, vehicle, *, lane_id, identification_method):
+    def calculate(
+        self,
+        trip,
+        vehicle,
+        *,
+        lane_id,
+        identification_method,
+        exemption_context_confirmed=False,
+    ):
         now = datetime.now(timezone.utc)
         return Transaction(
             transaction_id=uuid.uuid4(),
@@ -111,11 +120,27 @@ class MissingTariffCalculator:
         raise vehicle_api.TariffNotFoundError("missing tariff")
 
 
+class ExemptionReviewCalculator:
+    def __init__(self, db):
+        self.db = db
+
+    def calculate(self, *args, **kwargs):
+        raise vehicle_api.ExemptionReviewRequiredError("official-use confirmation is missing")
+
+
 class ExemptTollCalculator:
     def __init__(self, db):
         self.db = db
 
-    def calculate(self, trip, vehicle, *, lane_id, identification_method):
+    def calculate(
+        self,
+        trip,
+        vehicle,
+        *,
+        lane_id,
+        identification_method,
+        exemption_context_confirmed=False,
+    ):
         now = datetime.now(timezone.utc)
         return Transaction(
             transaction_id=uuid.uuid4(),
@@ -132,7 +157,7 @@ class ExemptTollCalculator:
             surcharge_amount=Decimal("0.00"),
             amount_charged=Decimal("0.00"),
             currency="INR",
-            payment_status=PaymentStatus.PENDING,
+            payment_status=PaymentStatus.WAIVED,
             applied_rules=[
                 {
                     "rule": "exempt_vehicle",
@@ -166,6 +191,25 @@ def test_vehicle_lookup_normalizes_plate_number():
     vehicle = vehicle_api.get_vehicle_by_plate("mh 12-ab 1234", db)
 
     assert vehicle is db.vehicle
+
+
+def test_exemption_enrollment_records_operator_verification():
+    db = make_session()
+    payload = VehicleCreate(
+        plate_number="mh12ab1234",
+        vehicle_class=VehicleClass.CAR_JEEP_VAN,
+        exemption_category=ExemptionType.AMBULANCE,
+        exemption_evidence_reference="issuer-record-123",
+    )
+
+    vehicle = vehicle_api.create_vehicle(payload, db, {"sub": "operator-1"})
+
+    assert vehicle.is_exempt is True
+    assert vehicle.exemption_category == ExemptionType.AMBULANCE
+    assert vehicle.exemption_evidence_reference == "issuer-record-123"
+    assert vehicle.exemption_verified_by == "operator-1"
+    assert vehicle.exemption_verified_at is not None
+    assert vehicle.exemption_valid_from is not None
 
 
 def test_toll_charge_creates_transaction_and_debits_balance(monkeypatch):
@@ -210,10 +254,32 @@ def test_exempt_vehicle_is_not_debited(monkeypatch):
     assert db.vehicle.balance == Decimal("100.00")
     assert result.balance_after == Decimal("100.00")
     assert result.transaction.amount_charged == Decimal("0.00")
+    assert transaction.payment_status == PaymentStatus.WAIVED
     assert transaction.applied_rules[0]["exemption_category"] == "president"
     (audit_entry,) = [item for item in db.added if isinstance(item, AuditLog)]
     assert audit_entry.metadata_json["is_exempt"] is True
     assert audit_entry.metadata_json["exemption_category"] == "president"
+
+
+def test_exemption_context_review_creates_exception_without_charging(monkeypatch):
+    db = make_session(balance="100.00")
+    db.vehicle.is_exempt = True
+    db.vehicle.exemption_category = "defence"
+    monkeypatch.setattr(vehicle_api, "TollCalculator", ExemptionReviewCalculator)
+
+    with pytest.raises(HTTPException) as exc_info:
+        vehicle_api.charge_vehicle(
+            TollChargeRequest(plate_number="mh12ab1234", plaza_code="plz-a"),
+            db,
+            {"username": "operator"},
+        )
+
+    assert exc_info.value.status_code == 409
+    assert db.vehicle.balance == Decimal("100.00")
+    assert not any(isinstance(item, Transaction) for item in db.added)
+    review = next(item for item in db.added if isinstance(item, ExceptionRecord))
+    assert review.exception_type == ExceptionType.POLICY_VIOLATION
+    assert not review.resolved
 
 
 def test_unknown_plate_returns_404_without_creating_transaction(monkeypatch):

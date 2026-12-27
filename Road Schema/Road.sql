@@ -6,13 +6,13 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;  -- for gen_random_uuid()
 -- ---------------------------------------------------------------------------
 
 CREATE TYPE vehicle_class AS ENUM (
-    'two_wheeler',      -- exempt at most plazas
+    'two_wheeler',      -- exemption depends on plaza policy
     'car_jeep_van',
     'lcv',               -- light commercial vehicle
     'bus_truck',
     'hcv_mav',            -- heavy / multi-axle vehicle
     'oversized',
-    'exempt_other',       -- government, defence, ambulance, etc.
+    'exempt_other',       -- classification only; requires verified exemption enrollment
     'unknown'
 );
 
@@ -171,6 +171,16 @@ CREATE UNIQUE INDEX uq_tariffs_active_segment
 -- vehicles
 -- ---------------------------------------------------------------------------
 
+CREATE TABLE exemption_beneficiaries (
+    exemption_beneficiary_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    exemption_category VARCHAR(16) NOT NULL,
+    state_code CHAR(2) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT ck_exemption_beneficiaries_category CHECK (
+        exemption_category IN ('mp', 'mla', 'mlc')
+    )
+);
+
 CREATE TABLE vehicles (
     vehicle_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     plate_number        VARCHAR(15),                    -- normalized, e.g. 'MH12AB1234'; nullable — a
@@ -182,7 +192,15 @@ CREATE TABLE vehicles (
     fastag_id           VARCHAR(32),                    -- FASTag-like RFID tag ID
     fastag_issuer_bank  VARCHAR(64),
     is_commercial       BOOLEAN NOT NULL DEFAULT FALSE,
-    is_exempt           BOOLEAN NOT NULL DEFAULT FALSE,  -- govt/defence/ambulance/etc.
+    is_exempt           BOOLEAN NOT NULL DEFAULT FALSE,  -- only when a category is enrolled and verified
+    exemption_category  VARCHAR(64),
+    exemption_evidence_reference VARCHAR(128),          -- reference only; do not store identity documents here
+    exemption_verified_at TIMESTAMPTZ,
+    exemption_verified_by VARCHAR(80),
+    exemption_valid_from DATE,
+    exemption_valid_until DATE,
+    exemption_scope_state CHAR(2),                      -- state code; NULL means nationwide scope
+    exemption_beneficiary_id UUID REFERENCES exemption_beneficiaries(exemption_beneficiary_id) ON DELETE RESTRICT,
     is_blacklisted      BOOLEAN NOT NULL DEFAULT FALSE,  -- fraud/non-payment hold
     first_seen_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -193,6 +211,8 @@ CREATE TABLE vehicles (
 );
 
 CREATE INDEX ix_vehicles_fastag_id ON vehicles(fastag_id) WHERE fastag_id IS NOT NULL;
+CREATE INDEX ix_vehicles_exemption_beneficiary
+    ON vehicles(exemption_beneficiary_id, exemption_category, is_exempt);
 
 -- ---------------------------------------------------------------------------
 -- trips

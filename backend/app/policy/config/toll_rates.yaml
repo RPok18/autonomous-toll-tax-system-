@@ -7,13 +7,11 @@ plazas:
   plaza-01:
     name: "NH-Demo Plaza 01"
     base_rates:
-      two_wheeler: 0          # exempt per MoRTH policy
       car_jeep_van: 65
       lcv: 105
       bus_truck: 220
       hcv_mav: 355
       oversized: 690
-      exempt_other: 0
       unknown: 65              # conservative default; also raises a review flag
 
     # Time-of-day multipliers (24h, local time). Non-overlapping windows;

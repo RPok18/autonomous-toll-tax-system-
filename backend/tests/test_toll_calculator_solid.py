@@ -3,9 +3,10 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
-from app.models.enums import IdentificationMethod
+from app.models.enums import ExemptionType, IdentificationMethod, PaymentStatus
 from app.toll.calculator import (
     BaseChargeCalculator,
+    ExemptionReviewRequiredError,
     LocalResidentDiscountRule,
     MissingTollDataError,
     NightSurchargeRule,
@@ -240,7 +241,11 @@ def test_expired_tariff_is_rejected():
 def test_presidential_vehicle_is_exempt_without_tariff_lookup():
     trip, vehicle, tariff = make_context()
     vehicle.is_exempt = True
-    vehicle.exemption_category = "president"
+    vehicle.exemption_category = ExemptionType.PRESIDENT.value
+    vehicle.exemption_evidence_reference = "credential-record-123"
+    vehicle.exemption_verified_at = datetime.now(timezone.utc)
+    vehicle.exemption_verified_by = "operator-1"
+    vehicle.exemption_valid_from = date.today()
 
     class MustNotResolve:
         def resolve(self, *args, **kwargs):
@@ -253,15 +258,47 @@ def test_presidential_vehicle_is_exempt_without_tariff_lookup():
         charge_rules=[],
     )
 
-    transaction = calculator.calculate(trip, vehicle)
+    try:
+        calculator.calculate(trip, vehicle)
+        assert False, "expected per-pass context review"
+    except ExemptionReviewRequiredError as exc:
+        assert "context confirmation" in str(exc)
+
+    transaction = calculator.calculate(trip, vehicle, exemption_context_confirmed=True)
 
     assert transaction.amount_charged == Decimal("0.00")
     assert transaction.tariff_id is None
+    assert transaction.payment_status == PaymentStatus.WAIVED
     assert transaction.applied_rules == [
         {
             "rule": "exempt_vehicle",
             "effect": "exemption",
-            "exemption_category": "president",
+            "exemption_category": ExemptionType.PRESIDENT.value,
+            "exemption_scope_state": None,
+            "context_confirmed": True,
             "amount": "0.00",
         }
     ]
+
+
+def test_unverified_exemption_is_held_for_review_before_tariff_lookup():
+    trip, vehicle, tariff = make_context()
+    vehicle.is_exempt = True
+    vehicle.exemption_category = ExemptionType.PRESIDENT.value
+
+    class MustNotResolve:
+        def resolve(self, *args, **kwargs):
+            assert False, "unverified exemption must be reviewed before tariff lookup"
+
+    calculator = TollCalculator(
+        object(),
+        tariff_repository=MustNotResolve(),
+        base_charge_calculator=BaseChargeCalculator(),
+        charge_rules=[],
+    )
+
+    try:
+        calculator.calculate(trip, vehicle)
+        assert False, "expected ExemptionReviewRequiredError"
+    except ExemptionReviewRequiredError as exc:
+        assert "evidence" in str(exc)

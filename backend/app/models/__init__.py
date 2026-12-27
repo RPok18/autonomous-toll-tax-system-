@@ -4,6 +4,7 @@ from app.models.plaza_reference import PlazaReference  # noqa: F401
 from app.models.segment import Segment  # noqa: F401
 from app.models.tariff import Tariff  # noqa: F401
 from app.models.vehicle import Vehicle  # noqa: F401
+from app.models.exemption_beneficiary import ExemptionBeneficiary  # noqa: F401
 from app.models.trip import Trip  # noqa: F401
 from app.models.transaction import Transaction  # noqa: F401
 from app.models.exception import ExceptionRecord  # noqa: F401
@@ -20,6 +21,8 @@ from app.models.enums import (  # noqa: F401
     PaymentStatus,
     TripStatus,
     ExceptionType,
+    ExemptionType,
+    LegacyExemptionType,
     DeviceType,
     DeviceStatus,
     UserRole,

@@ -7,12 +7,19 @@ from typing import Protocol
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.models.enums import IdentificationMethod, PaymentStatus, VehicleClass
+from app.models.enums import (
+    ExemptionType,
+    IdentificationMethod,
+    PaymentStatus,
+    VehicleClass,
+)
+from app.models.exemption_beneficiary import ExemptionBeneficiary
 from app.models.plaza import Plaza
 from app.models.tariff import Tariff
 from app.models.transaction import Transaction
 from app.models.trip import Trip
 from app.models.vehicle import Vehicle
+from app.policy.exemptions import BENEFICIARY_LIMITED, PASS_CONTEXT_REQUIRED, exemption_type
 from app.policy.rules_engine import PolicyEngine, TollContext
 
 # Standard night-surcharge window used by most Indian toll plazas.
@@ -32,6 +39,10 @@ class TariffNotFoundError(TollCalculationError):
     """Raised when no tariff row covers the trip's scope, vehicle class,
     and date. The caller decides whether to retry, flag an exception
     record, or fall back to a default — this service does not guess."""
+
+
+class ExemptionReviewRequiredError(TollCalculationError):
+    """Raised when an exemption claim needs human review before tolling."""
 
 
 CENT = Decimal("0.01")
@@ -299,6 +310,7 @@ class TollCalculator:
         plate_confidence: Decimal | None = None,
         tag_id: str | None = None,
         tag_confidence: Decimal | None = None,
+        exemption_context_confirmed: bool = False,
     ) -> Transaction:
         if trip is None or vehicle is None:
             raise MissingTollDataError("trip and vehicle are required")
@@ -311,43 +323,48 @@ class TollCalculator:
             raise MissingTollDataError("vehicle.vehicle_id is required")
         charge_date = charge_time.date()
 
-        is_exempt = getattr(vehicle, "is_exempt", False)
-        vehicle_class = getattr(vehicle, "vehicle_class", None)
-        exempt_class = getattr(vehicle_class, "value", vehicle_class) == "exempt_other"
-        if is_exempt or exempt_class:
-            category = getattr(vehicle, "exemption_category", None)
-            if hasattr(category, "value"):
-                category = category.value
-            category = category or ("exempt_other" if exempt_class else "other")
-            charging_plaza_id = trip.exit_plaza_id or trip.entry_plaza_id
-            return Transaction(
-                plaza_id=charging_plaza_id,
-                lane_id=lane_id,
-                trip_id=trip.trip_id,
-                vehicle_id=vehicle.vehicle_id,
-                tariff_id=None,
-                plate_number=vehicle.plate_number,
-                plate_confidence=plate_confidence,
-                tag_id=tag_id,
-                tag_confidence=tag_confidence,
-                identification_method=identification_method,
-                vehicle_class=vehicle.vehicle_class,
-                base_amount=Decimal("0.00"),
-                discount_amount=Decimal("0.00"),
-                surcharge_amount=Decimal("0.00"),
-                amount_charged=Decimal("0.00"),
-                currency="INR",
-                payment_status=PaymentStatus.PENDING,
-                applied_rules=[
-                    {
-                        "rule": "exempt_vehicle",
-                        "effect": "exemption",
-                        "exemption_category": str(category),
-                        "amount": "0.00",
-                    }
-                ],
-                is_exception=False,
+        is_exempt = bool(getattr(vehicle, "is_exempt", False))
+        category = exemption_type(getattr(vehicle, "exemption_category", None))
+        if is_exempt:
+            eligible_category = self._validate_exemption(
+                trip,
+                vehicle,
+                category,
+                charge_date,
+                exemption_context_confirmed,
             )
+            if eligible_category is not None:
+                charging_plaza_id = trip.exit_plaza_id or trip.entry_plaza_id
+                return Transaction(
+                    plaza_id=charging_plaza_id,
+                    lane_id=lane_id,
+                    trip_id=trip.trip_id,
+                    vehicle_id=vehicle.vehicle_id,
+                    tariff_id=None,
+                    plate_number=vehicle.plate_number,
+                    plate_confidence=plate_confidence,
+                    tag_id=tag_id,
+                    tag_confidence=tag_confidence,
+                    identification_method=identification_method,
+                    vehicle_class=vehicle.vehicle_class,
+                    base_amount=Decimal("0.00"),
+                    discount_amount=Decimal("0.00"),
+                    surcharge_amount=Decimal("0.00"),
+                    amount_charged=Decimal("0.00"),
+                    currency="INR",
+                    payment_status=PaymentStatus.WAIVED,
+                    applied_rules=[
+                        {
+                            "rule": "exempt_vehicle",
+                            "effect": "exemption",
+                            "exemption_category": eligible_category.value,
+                            "exemption_scope_state": getattr(vehicle, "exemption_scope_state", None),
+                            "context_confirmed": eligible_category in PASS_CONTEXT_REQUIRED,
+                            "amount": "0.00",
+                        }
+                    ],
+                    is_exception=False,
+                )
 
         tariff = self._resolve_tariff(trip, vehicle, charge_date)
         self._validate_tariff(trip, vehicle, tariff, charge_date)
@@ -422,6 +439,100 @@ class TollCalculator:
             applied_rules=applied_rules,
             is_exception=False,
         )
+
+    def _validate_exemption(
+        self,
+        trip: Trip,
+        vehicle: Vehicle,
+        category: ExemptionType | None,
+        charge_date: date,
+        exemption_context_confirmed: bool,
+    ) -> ExemptionType | None:
+        if category is None:
+            raise ExemptionReviewRequiredError("exemption category is missing or unsupported")
+        if not getattr(vehicle, "exemption_evidence_reference", None):
+            raise ExemptionReviewRequiredError("exemption evidence has not been recorded")
+        if not getattr(vehicle, "exemption_verified_at", None) or not getattr(
+            vehicle, "exemption_verified_by", None
+        ):
+            raise ExemptionReviewRequiredError("exemption enrollment has not been verified")
+
+        valid_from = getattr(vehicle, "exemption_valid_from", None)
+        valid_until = getattr(vehicle, "exemption_valid_until", None)
+        if valid_from is None or valid_from > charge_date or (
+            valid_until is not None and valid_until < charge_date
+        ):
+            raise ExemptionReviewRequiredError("exemption enrollment is outside its validity period")
+
+        if category in BENEFICIARY_LIMITED:
+            self._validate_beneficiary_registration(vehicle, category, charge_date)
+
+        scope_state = getattr(vehicle, "exemption_scope_state", None)
+        if scope_state:
+            charging_plaza_id = trip.exit_plaza_id or trip.entry_plaza_id
+            plaza = self.db.query(Plaza).filter(Plaza.plaza_id == charging_plaza_id).first()
+            if plaza is None:
+                raise ExemptionReviewRequiredError("plaza state is unavailable for scope validation")
+            if str(plaza.state_code).upper() != str(scope_state).upper():
+                return None
+
+        if category in PASS_CONTEXT_REQUIRED and not exemption_context_confirmed:
+            raise ExemptionReviewRequiredError(
+                f"{category.value} requires per-pass official-use/context confirmation"
+            )
+        return category
+
+    def _validate_beneficiary_registration(
+        self,
+        vehicle: Vehicle,
+        category: ExemptionType,
+        charge_date: date,
+    ) -> None:
+        beneficiary_id = getattr(vehicle, "exemption_beneficiary_id", None)
+        scope_state = getattr(vehicle, "exemption_scope_state", None)
+        fastag_id = getattr(vehicle, "fastag_id", None)
+        if not all((beneficiary_id, scope_state, fastag_id)):
+            raise ExemptionReviewRequiredError("beneficiary or FASTag enrollment is incomplete")
+
+        beneficiary = (
+            self.db.query(ExemptionBeneficiary)
+            .filter_by(exemption_beneficiary_id=beneficiary_id)
+            .first()
+        )
+        if beneficiary is None or beneficiary.exemption_category != category.value:
+            raise ExemptionReviewRequiredError("exemption beneficiary record is missing or mismatched")
+
+        registrations = (
+            self.db.query(Vehicle)
+            .filter(
+                Vehicle.exemption_beneficiary_id == beneficiary_id,
+                Vehicle.exemption_category == category.value,
+                Vehicle.is_exempt.is_(True),
+                Vehicle.exemption_verified_at.isnot(None),
+                Vehicle.exemption_verified_by.isnot(None),
+                Vehicle.exemption_evidence_reference.isnot(None),
+                Vehicle.exemption_valid_from <= charge_date,
+            )
+            .all()
+        )
+        registrations = [
+            item
+            for item in registrations
+            if item.exemption_valid_until is None or item.exemption_valid_until >= charge_date
+        ]
+        if category == ExemptionType.MP:
+            expected_scopes = {"DL", str(beneficiary.state_code).upper()}
+            scopes = {str(item.exemption_scope_state).upper() for item in registrations}
+            if len(registrations) != 2 or scopes != expected_scopes:
+                raise ExemptionReviewRequiredError(
+                    "MP exemption requires exactly two verified FASTags for Delhi and the constituency state"
+                )
+        else:
+            scopes = {str(item.exemption_scope_state).upper() for item in registrations}
+            if len(registrations) != 1 or scopes != {str(beneficiary.state_code).upper()}:
+                raise ExemptionReviewRequiredError(
+                    "MLA/MLC exemption requires exactly one verified FASTag in the beneficiary state"
+                )
 
     def _resolve_tariff(self, trip: Trip, vehicle: Vehicle, charge_date: date) -> Tariff:
         return self.tariff_repository.resolve(trip, vehicle, charge_date)

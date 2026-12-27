@@ -73,8 +73,43 @@ Allowed roles: `operator`, `admin`.
 | `fastag_id` | string or null | null | Optional FASTag identifier |
 | `fastag_issuer_bank` | string or null | null | Optional issuer name |
 | `is_commercial` | boolean | false | Commercial vehicle flag |
-| `is_exempt` | boolean | false | Toll exemption flag |
+| `is_exempt` | boolean | false | Must have verified exemption enrollment details when true |
+| `exemption_category` | enum or null | null | Category from the exemption table |
+| `exemption_evidence_reference` | string or null | null | Operator-entered reference to supporting documents; documents themselves are not stored |
+| `exemption_valid_from` / `exemption_valid_until` | date or null | null | Enrollment validity window |
+| `exemption_scope_state` | 2-letter code or null | null | Restricts the exemption to a state |
+| `exemption_beneficiary_id` | UUID or null | null | Required for MP/MLA/MLC FASTag enrollments |
 | `is_blacklisted` | boolean | false | Blacklist flag |
+
+An operator/admin creates an elected-representative beneficiary first using
+`POST /vehicles/exemption-beneficiaries`:
+
+```json
+{
+  "exemption_category": "mp",
+  "state_code": "MH"
+}
+```
+
+The response contains an opaque `exemption_beneficiary_id`. Then each exempt
+vehicle is enrolled against that UUID.
+MP beneficiaries may have two active FASTags, scoped to Delhi and their
+constituency state. MLA/MLC beneficiaries may have one active FASTag scoped to
+their state. An operator/admin records the evidence reference; the system
+records the authenticated verifier and timestamp. Never put identity documents
+or sensitive document contents in the reference field.
+
+Exempt registrations for other categories require an evidence reference and
+category. Legacy exempt vehicle rows without verified enrollment are held for
+review and do not receive an automatic waiver. Classifying a vehicle as
+`exempt_other` is not sufficient to waive a toll. Public carriers, ex-servicemen,
+and media are not exemption categories; local discounts and monthly passes
+remain separate policy features and are not implemented as exemptions here.
+
+This policy reflects the exemption table supplied for this implementation.
+Confirm it against current official notifications before production use.
+Apply the database migration with `alembic upgrade head` before deploying this
+API version.
 
 Success response: `201 Created` with `VehicleRead`.
 
@@ -108,8 +143,13 @@ Contract behavior:
 - `plate_number` is uppercased and stripped of non-alphanumeric characters.
 - `plaza_code` is stripped and uppercased.
 - `lane_id` defaults to `AUTO`.
+- `exemption_context_confirmed` defaults to `false`; pass-context categories
+  such as protected-person transport and official-use vehicles are held for
+  review unless an operator explicitly confirms the qualifying context.
 - The lane is charged using the existing manual identification method.
 - A successful payment creates a paid transaction and returns the balance.
+- A confirmed eligible exemption creates a `waived` transaction and does not
+  debit the vehicle balance.
 
 Success response: `201 Created`
 
@@ -128,6 +168,12 @@ Failure cases:
 | `404` | Active toll plaza not found |
 | `404` | No applicable tariff found |
 | `402` | Insufficient vehicle balance |
+| `409` | An exemption requires manual review; no toll is charged |
+
+The `409` response includes the created exception ID. Review and resolve that
+exception through `/exceptions/{exception_id}/resolve`; only after confirming
+the qualifying context should an operator retry with
+`exemption_context_confirmed: true`.
 
 Insufficient balance must not debit or create a successful toll charge.
 

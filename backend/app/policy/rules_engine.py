@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from app.models.enums import VehicleClass
+from app.policy.exemptions import exemption_type
 
 DEFAULT_CONFIG_PATH = Path(__file__).parent / "config" / "toll_rates.yaml"
 
@@ -79,17 +80,9 @@ class PolicyEngine:
         plaza = self._plaza_config(plaza_id)
         applied_rules: list[str] = []
 
-        if context.is_exempt or vehicle_class in (
-            VehicleClass.TWO_WHEELER,
-            VehicleClass.EXEMPT_OTHER,
-        ):
-            rule_name = "exempt_vehicle"
-            if context.exemption_category:
-                rule_name = f"exempt_vehicle:{context.exemption_category}"
-            elif vehicle_class == VehicleClass.TWO_WHEELER:
-                rule_name = "exempt_vehicle:two_wheeler"
-            elif vehicle_class == VehicleClass.EXEMPT_OTHER:
-                rule_name = "exempt_vehicle:exempt_other"
+        category = exemption_type(context.exemption_category)
+        if context.is_exempt and category is not None:
+            rule_name = f"exempt_vehicle:{category.value}"
             return TollComputation(
                 plaza_id=plaza_id,
                 vehicle_class=vehicle_class.value,

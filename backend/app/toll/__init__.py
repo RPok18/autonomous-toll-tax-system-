@@ -1,5 +1,6 @@
 from app.toll.calculator import (
     BaseChargeCalculator,
+    ExemptionReviewRequiredError,
     LocalResidentDiscountRule,
     NightSurchargeRule,
     ReturnTripDiscountRule,
@@ -12,6 +13,7 @@ from app.toll.calculator import (
 
 __all__ = [
     "BaseChargeCalculator",
+    "ExemptionReviewRequiredError",
     "LocalResidentDiscountRule",
     "NightSurchargeRule",
     "ReturnTripDiscountRule",
